@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
     private val warmOrder = mutableListOf<String>()
     private var filePathCallback: ValueCallback<Array<Uri>>? = null
     private var statusMessage by mutableStateOf("")
+    private var currentAccounts: MutableList<Account> = mutableListOf()
 
     private val fileChooserLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -155,7 +156,12 @@ class MainActivity : ComponentActivity() {
         val profileName: String,
         val colorIndex: Int,
         var photoPath: String? = null,
-        var lastOpened: Long = 0L
+        var lastOpened: Long = 0L,
+        var detectedName: String? = null,
+        var quotaPercentUsed: Double? = null,
+        var usageLabel: String? = null,
+        var topupLabel: String? = null,
+        var quotaAt: Long = 0L
     )
 
     private fun loadAccounts(): MutableList<Account> {
@@ -179,7 +185,13 @@ class MainActivity : ComponentActivity() {
                 profileName = o.getString("profile"),
                 colorIndex = o.optInt("color", i),
                 photoPath = o.optString("photo").takeIf { it.isNotBlank() },
-                lastOpened = o.optLong("lastOpened", 0L)
+                lastOpened = o.optLong("lastOpened", 0L),
+                detectedName = o.optString("detected").takeIf { it.isNotBlank() },
+                quotaPercentUsed = if (o.has("quotaPercent") && !o.isNull("quotaPercent"))
+                    o.optDouble("quotaPercent") else null,
+                usageLabel = o.optString("usageLabel").takeIf { it.isNotBlank() },
+                topupLabel = o.optString("topupLabel").takeIf { it.isNotBlank() },
+                quotaAt = o.optLong("quotaAt", 0L)
             )
         }
     }
@@ -191,6 +203,11 @@ class MainActivity : ComponentActivity() {
                 put("id", a.id); put("name", a.name)
                 put("profile", a.profileName); put("color", a.colorIndex)
                 put("photo", a.photoPath ?: ""); put("lastOpened", a.lastOpened)
+                put("detected", a.detectedName ?: "")
+                a.quotaPercentUsed?.let { put("quotaPercent", it) }
+                put("usageLabel", a.usageLabel ?: "")
+                put("topupLabel", a.topupLabel ?: "")
+                put("quotaAt", a.quotaAt)
             })
         }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
@@ -231,6 +248,15 @@ class MainActivity : ComponentActivity() {
         profile.cookieManager.setAcceptCookie(true)
         profile.cookieManager.setAcceptThirdPartyCookies(webView, true)
 
+        if (WebViewFeature.isFeatureSupported(
+                WebViewFeature.DOCUMENT_START_SCRIPT
+            )
+        ) {
+            WebViewCompat.addDocumentStartJavaScript(
+                webView, QuotaReader.documentStartScript,
+                setOf(QuotaReader.ORIGIN)
+            )
+        }
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -262,6 +288,8 @@ class MainActivity : ComponentActivity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 CookieManager.getInstance().flush()
+                // Sekali baca ringkasan kuota yang halaman sendiri muat.
+                view.postDelayed({ readQuota(account) }, 2000)
             }
 
             override fun onRenderProcessGone(
@@ -345,6 +373,58 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun readQuota(account: Account, notify: Boolean = false) {
+        val webView = webViews[account.id] ?: run {
+            if (notify) Toast.makeText(
+                this, "Buka akunnya dulu, lalu Baca Ulang",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        webView.evaluateJavascript(QuotaReader.readScript) { raw ->
+            try {
+                if (raw.isNullOrBlank() || raw == "null") return@evaluateJavascript
+                val json = JSONObject(org.json.JSONTokener(raw).nextValue() as String)
+                val title = json.optString("title").trim()
+                val detected = title
+                    .substringBefore(" - Muse").substringBefore(" | Muse")
+                    .trim()
+                if (detected.length in 2..40 &&
+                    !detected.equals("Muse", ignoreCase = true) &&
+                    !detected.contains("login", ignoreCase = true)
+                ) {
+                    account.detectedName = detected
+                }
+                val quota = json.optJSONObject("quota")
+                if (quota != null) {
+                    if (!quota.isNull("percentUsed")) {
+                        account.quotaPercentUsed = quota.optDouble("percentUsed")
+                    }
+                    account.usageLabel = quota.optString("usageLabel")
+                        .takeIf { it.isNotBlank() } ?: account.usageLabel
+                    account.topupLabel = quota.optString("topupLabel")
+                        .takeIf { it.isNotBlank() } ?: account.topupLabel
+                    account.quotaAt = System.currentTimeMillis()
+                    if (notify) Toast.makeText(
+                        this, "Kuota ${account.name} terbaca",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else if (notify) {
+                    Toast.makeText(
+                        this,
+                        "Kuota belum terbaca dari halaman ini",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                saveAccounts(currentAccounts)
+            } catch (_: Exception) {
+                if (notify) Toast.makeText(
+                    this, "Kuota belum terbaca", Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     private fun deleteAccount(account: Account) {
         webViews.remove(account.id)?.let { webView ->
             (webView.parent as? ViewGroup)?.removeView(webView)
@@ -378,6 +458,7 @@ class MainActivity : ComponentActivity() {
         val accounts = remember {
             mutableStateListOf<Account>().apply { addAll(loadAccounts()) }
         }
+        currentAccounts = accounts
         var openAccountId by remember { mutableStateOf<String?>(null) }
         var refreshTick by remember { mutableIntStateOf(0) }
         val openAccount = accounts.firstOrNull { it.id == openAccountId }
@@ -526,6 +607,11 @@ class MainActivity : ComponentActivity() {
                                         photoTarget = account
                                         photoPicker.launch("image/*")
                                     },
+                                    onReadQuota = {
+                                        if (webViews.containsKey(account.id)) {
+                                            readQuota(account, notify = true)
+                                        } else onOpen(account)
+                                    },
                                     onRemovePhoto = {
                                         account.photoPath?.let { File(it).delete() }
                                         account.photoPath = null
@@ -625,6 +711,7 @@ class MainActivity : ComponentActivity() {
         onRename: () -> Unit,
         onDelete: () -> Unit,
         onPickPhoto: () -> Unit,
+        onReadQuota: () -> Unit,
         onRemovePhoto: () -> Unit
     ) {
         val color = CardColors[account.colorIndex % CardColors.size]
@@ -645,8 +732,11 @@ class MainActivity : ComponentActivity() {
                             fontWeight = FontWeight.ExtraBold, maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text("Akun Muse", color = Ink.copy(alpha = 0.65f),
-                            fontSize = 11.sp)
+                        Text(
+                            account.detectedName ?: "Akun Muse",
+                            color = Ink.copy(alpha = 0.65f), fontSize = 11.sp,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
                     }
                     Box(
                         Modifier.size(26.dp)
@@ -659,7 +749,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 StatusPill(connected)
                 Spacer(Modifier.height(8.dp))
-                QuotaBox()
+                QuotaBox(account)
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallNeoButton("Ganti Foto") { onPickPhoto() }
@@ -670,7 +760,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(6.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     SmallNeoButton("Ubah Nama") { onRename() }
-                    SmallNeoButton("Baca Ulang") { onOpen() }
+                    SmallNeoButton("Baca Ulang") { onReadQuota() }
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -711,7 +801,7 @@ class MainActivity : ComponentActivity() {
                 Spacer(Modifier.height(8.dp))
                 StatusPill(connected)
                 Spacer(Modifier.height(12.dp))
-                QuotaBox()
+                QuotaBox(account)
                 Spacer(Modifier.height(12.dp))
                 NeoButton("Buka Tab", filled = true) { onOpen() }
             }
@@ -784,10 +874,9 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun QuotaBox() {
-        // Kuota belum dibaca otomatis: menampilkan angka karangan lebih
-        // buruk daripada jujur belum terbaca. Pembaca kuota menyusul
-        // dengan cara yang tidak membahayakan sesi.
+    private fun QuotaBox(account) {
+        // Angka hanya dari pembaca kuota pasif; belum terbaca = jujur
+        // ditampilkan belum terbaca, tidak dikarang.
         Surface(
             modifier = Modifier.fillMaxWidth()
                 .border(1.5.dp, Ink, RoundedCornerShape(10.dp)),
@@ -795,11 +884,26 @@ class MainActivity : ComponentActivity() {
             color = Color.White
         ) {
             Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
-                QuotaRow("Free Plan", "sisa —%")
+                val remaining = account.quotaPercentUsed?.let {
+                    (100.0 - it).coerceIn(0.0, 100.0)
+                }
+                QuotaRow(
+                    "Free Plan",
+                    account.usageLabel ?: remaining?.let {
+                        "sisa ${it.roundToInt()}%"
+                    } ?: "sisa —%",
+                    remaining?.toFloat()?.div(100f)
+                )
                 Spacer(Modifier.height(4.dp))
-                QuotaRow("Additional", "sisa — token")
+                QuotaRow(
+                    "Additional",
+                    account.topupLabel ?: "sisa — token", null
+                )
                 Text(
-                    "Kuota belum terbaca", color = Muted, fontSize = 10.sp,
+                    if (account.quotaAt > 0)
+                        "Terakhir dibaca: ${relativeTime(account.quotaAt)}"
+                    else "Kuota belum terbaca",
+                    color = Muted, fontSize = 10.sp,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }
@@ -807,7 +911,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun QuotaRow(label: String, value: String) {
+    private fun QuotaRow(label: String, value: String, fraction: Float?) {
         Column {
             Row(Modifier.fillMaxWidth()) {
                 Text(label, color = Ink, fontSize = 12.sp,
@@ -817,7 +921,15 @@ class MainActivity : ComponentActivity() {
             Box(
                 Modifier.fillMaxWidth().height(5.dp)
                     .background(Color(0xFFE4E0D2), RoundedCornerShape(3.dp))
-            )
+            ) {
+                if (fraction != null) {
+                    Box(
+                        Modifier.fillMaxWidth(fraction.coerceIn(0f, 1f))
+                            .fillMaxHeight()
+                            .background(Ink, RoundedCornerShape(3.dp))
+                    )
+                }
+            }
         }
     }
 
