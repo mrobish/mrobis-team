@@ -210,9 +210,20 @@ class MainActivity : ComponentActivity() {
     private fun obtainWebView(account: Account, onProgress: (Int) -> Unit): WebView {
         webViews[account.id]?.let { existing ->
             touchWarm(account.id)
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            existing.layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
             return existing
         }
-        val webView = WebView(this)
+        val webView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(android.graphics.Color.WHITE)
+        }
         val profile = ProfileStore.getInstance()
             .getOrCreateProfile(account.profileName)
         // Profil dipasang sebelum halaman dimuat: cookie terpisah.
@@ -944,10 +955,13 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     factory = { obtainWebView(account) { progress = it } },
                     update = { webView ->
-                        (webView.parent as? ViewGroup)?.let { parent ->
-                            if (parent != webView.parent) parent.removeView(webView)
-                        }
+                        webView.layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        webView.resumeTimers()
                         webView.onResume()
+                        webView.requestLayout()
                     },
                     onRelease = { webView ->
                         webView.onPause()
