@@ -874,7 +874,7 @@ class MainActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun QuotaBox(account) {
+    private fun QuotaBox(account: Account) {
         // Angka hanya dari pembaca kuota pasif; belum terbaca = jujur
         // ditampilkan belum terbaca, tidak dikarang.
         Surface(
