@@ -112,7 +112,7 @@ class MainActivity : Activity() {
         rail.addView(View(this), LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         rail.addView(TextView(this).apply {
-            text = "v0.3"
+            text = "v" + Updater.currentVersion(this@MainActivity).substringBefore("-")
             textSize = 10f
             setTextColor(COLOR_MUTED)
             gravity = Gravity.CENTER
@@ -382,7 +382,7 @@ class MainActivity : Activity() {
             .setTitle("Info mesin prototipe")
             .setMessage(
                 "Paket: id.mrobis.studio\n" +
-                    "Versi prototipe: 0.3.0 (Tahap 0)\n" +
+                    "Versi: " + Updater.currentVersion(this) + " (Tahap 0)\n" +
                     "Multi-profile WebView: " +
                     (if (multiProfileSupported) "didukung" else "TIDAK didukung") + "\n" +
                     "Paket WebView: ${webViewPackage?.packageName ?: "?"} " +
