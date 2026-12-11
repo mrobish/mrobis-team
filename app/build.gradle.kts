@@ -1,6 +1,7 @@
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.compose")
 }
 
 android {
@@ -9,8 +10,8 @@ android {
 
     // Versi rilis disuntikkan workflow GitHub Actions dari tag;
     // nilai bawaan untuk build lokal.
-    val releaseVersionName = System.getenv("VERSION_NAME") ?: "0.3.0-prototype"
-    val releaseVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 3
+    val releaseVersionName = System.getenv("VERSION_NAME") ?: "0.4.0-prototype"
+    val releaseVersionCode = System.getenv("VERSION_CODE")?.toIntOrNull() ?: 4
 
     defaultConfig {
         applicationId = "id.mrobis.studio"
@@ -49,8 +50,17 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    buildFeatures {
+        compose = true
+    }
 }
 
 dependencies {
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-graphics")
+    implementation("androidx.compose.material3:material3")
 }
